@@ -1,0 +1,22 @@
+# Python's private package box for this project (rebuild it: pip install -e ".[mic,dev]")
+.venv/
+__pycache__/
+
+# Secrets such as the Groq API key and the database password. Never commit this file.
+.env
+
+# Your own voice recordings stay on your laptop
+labs/**/recordings/
+
+# Audio the scripts generate (easy to make again)
+labs/**/output/
+
+# Made automatically by pytest and by "pip install -e ."
+.pytest_cache/
+*.egg-info/
+
+# Personal tool settings, not part of the project (editor, Claude's previews with local
+# paths, and a VS Code extension's helper scripts)
+.vscode/
+.claude/
+.github/modernize/

@@ -1,0 +1,37 @@
+# Describes this project to Python's tools, so it can be INSTALLED like any package.
+# On your laptop, from the My-Project folder:
+#     .venv\Scripts\python -m pip install -e ".[mic,dev]"
+#
+#   -e     "editable": Python uses the files right here, so your edits apply at once
+#   [mic]  also install the laptop extras: microphone and speakers (labs 1-5)
+#   [dev]  also install the test tools
+#
+# After that, "import voicebot" and "import clinic" work from ANY folder, so the lab
+# scripts no longer need the old sys.path line to find our code.
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "riverside-voice-assistant"
+version = "0.9.0"
+description = "A real-time voice receptionist that books clinic appointments."
+readme = "README.md"
+requires-python = ">=3.11"
+# The app's own list lives in requirements.txt: one list that both pip (here) and the
+# Docker image read, so they can never disagree.
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+mic = ["sounddevice==0.5.6"]  # a server has no microphone, so this one is optional
+dev = ["pytest==9.2.0"]
+
+[tool.setuptools]
+packages = ["voicebot", "clinic"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.package-data]
+voicebot = ["static/*"]

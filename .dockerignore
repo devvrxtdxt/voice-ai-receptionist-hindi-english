@@ -1,0 +1,17 @@
+# Files Docker must never see when it builds the image.
+# (Comments in this file must be on their own lines.)
+
+# Secrets. Containers get them when they START (env_file in docker-compose.yml),
+# so they are never baked into an image that might be shared.
+.env
+
+# Windows-only libraries (about 500 MB). The image installs its own Linux ones.
+.venv/
+__pycache__/
+*.pyc
+
+# Not needed to run the app
+.claude/
+labs/
+docs/
+tests/
