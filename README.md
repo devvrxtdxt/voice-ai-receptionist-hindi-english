@@ -2,11 +2,11 @@
 
 A real-time voice receptionist for a clinic. You call it from the browser and talk, in
 **English, Hindi or Hinglish**. It understands you, checks who you are, and **books, moves
-or cancels real appointments** in a database. You can interrupt it mid-sentence, like a
-person. The safety rules (identity, read-back before any change, no double bookings) are
+or cancels real appointments** in a database, and answers questions about the clinic from
+its own documents (RAG). You can interrupt it mid-sentence, like a person. The safety rules (identity, read-back before any change, no double bookings) are
 enforced **in code**, not just asked for in the prompt.
 
-![The call screen: a Hindi and an English turn, the live pipeline, and the clinic's schedule](docs/images/call-screen-hindi-english.jpg)
+![The call screen: a Hindi and an English turn, the live pipeline, and the clinic's schedule](assets/call-screen-hindi-english.jpg)
 
 ## Highlights
 
@@ -20,6 +20,10 @@ enforced **in code**, not just asked for in the prompt.
   are read back and the caller says yes, *on a later turn*, and the code enforces that.
   The model never sees patient IDs. Scripted attacks (snooping, prompt injection,
   birth-date guessing) are part of the evaluation.
+- **Answers from the clinic's documents (RAG).** Fees, insurance, test preparation and so on
+  come from the clinic's own pages, through embedding search with a relevance gate. The bot
+  names the source and says "I don't have that information" rather than guessing. Measured on
+  48 questions, including a held-out set (which caught an overfitted "hybrid" setting).
 - **No double bookings, even under load.** PostgreSQL exclusion constraints plus row locks.
   A load test with 200 simultaneous callers found a deadlock between FastAPI's thread pool
   and the database connection pool. It's fixed, and a test guards against it coming back.
@@ -27,9 +31,12 @@ enforced **in code**, not just asked for in the prompt.
   every tool call appears as a card, and the schedule updates live.
 - **Production basics.** Docker Compose (non-root image, models built in, health checks),
   a limit on calls at once ("all our lines are busy"), an append-only audit log with no
-  birth dates or phone numbers in it, and 146 automated tests.
+  birth dates or phone numbers in it, and 166 automated tests.
+- **A public demo link in one command.** The whole app in one container, behind a free
+  Cloudflare tunnel (https, no open ports), locked with an access code so strangers can't
+  use up the free AI quota.
 
-![A booking: the bot reads the details back and waits for a yes, then books](docs/images/booking-with-tool-cards.jpg)
+![A booking: the bot reads the details back and waits for a yes, then books](assets/booking-with-tool-cards.jpg)
 
 ## How it fits together
 
@@ -40,14 +47,14 @@ Voice server (FastAPI + Pipecat), one pipeline per call:
    Silero VAD -> Whisper (Groq, or the laptop's) -> turn detection -> LLM + tools (Groq)
    -> Piper (English or Hindi voice) -> back to the browser
    |  HTTP, with a per-call token
-Clinic API (FastAPI): identity, booking, schedule, audit log
+Clinic API (FastAPI): identity, booking, schedule, audit log, document search (RAG)
    |
 PostgreSQL: appointments that can never overlap, calls, an append-only audit log
 ```
 
 **Built with:** Python, Pipecat, Silero VAD, faster-whisper and Whisper large-v3-turbo,
-Groq (gpt-oss-120b with fallbacks), Piper TTS, FastAPI, PostgreSQL, Docker, plain
-JavaScript (Web Audio, Canvas), pytest.
+Groq (gpt-oss-120b with fallbacks), Piper TTS, fastembed (bge-small-en-v1.5), FastAPI,
+PostgreSQL, Docker, plain JavaScript (Web Audio, Canvas), pytest.
 
 ## Try it (Docker)
 
@@ -64,11 +71,10 @@ Open http://127.0.0.1:8001 in Chrome or Edge, press the green button, and say, f
 
 ---
 
-## How it was built: 12 stages
+## How it was built: 14 stages
 
 I built this step by step, to understand every part. Each stage has small experiments in
-`labs/` and plain-English notes in `docs/notes/`, each ending with the interview questions
-it taught me to answer.
+`labs/`, and the measurements behind each decision are in the code's comments.
 
 | # | Stage | What you learn | Status |
 |---|---|---|---|
@@ -84,6 +90,8 @@ it taught me to answer.
 | 10 | Call screen | A live orb, the pipeline lit up stage by stage, tool cards, a live schedule | Done |
 | 11 | New patients | Registering new callers by voice, safely (read-back, no duplicates, attempt limits) | Done |
 | 12 | Hindi + Hinglish | Cloud Whisper (Groq), a Hindi voice, replies in the caller's language | Done |
+| 13 | Knowledge base (RAG) | Answers from the clinic's documents: embeddings, a relevance gate, measured | Done |
+| 14 | Going live | The app in one container, a public https link (Cloudflare Tunnel), an access code | Done |
 
 ## Setup (Windows, PowerShell)
 
@@ -173,8 +181,7 @@ Then open http://127.0.0.1:8001 in Chrome or Edge and press **Call**. You can sp
 or Hinglish (the ears run on Groq; start the voice server with `EARS=local` to keep audio on the laptop,
 English only). The page shows the call live:
 a voice orb, the conversation with every tool the bot uses, each pipeline stage with its timing,
-and the clinic's schedule changing as the bot books (see `docs/notes/10-call-screen.md`, including
-a 2-minute demo script). To test without a mic:
+and the clinic's schedule changing as the bot books. To test without a mic:
 
 ```powershell
 .venv\Scripts\python labs\08_realtime\fake_caller.py
@@ -205,6 +212,42 @@ Then open http://127.0.0.1:8001 as before. `docker compose ps` shows the three c
 and their health; `docker compose logs -f voice` shows the voice server's log. Stop with
 `docker compose --profile app stop`.
 
+## Run Stage 13: the knowledge base
+
+Measure the document search (no database or API key needed). It prints the comparison of
+keyword, meaning and hybrid search and saves `labs/13_knowledge/results.md`:
+
+```powershell
+.venv\Scripts\python labs\13_knowledge\eval_retrieval.py
+```
+
+Or ask the API directly (with the clinic API running): http://127.0.0.1:8000/knowledge/search?q=Do%20I%20need%20to%20fast
+
+## Run Stage 14: a public link to the demo
+
+One command gives the demo a public `https://` link that anyone can open, while this laptop
+is on. You need Docker Desktop running and one more line in `.env`, the code people must type
+before they can call (so strangers can't use up the Groq free quota):
+`DEMO_ACCESS_CODE=<a code you choose>`
+
+```powershell
+.venv\Scripts\python deploy\go_live.py
+```
+
+It prints the link (a new random `trycloudflare.com` address each time). Share it with your
+access code. Stop it with `docker compose stop demo tunnel`.
+
+How it works (`docker-compose.yml`, the `live` profile):
+- **`demo`** is the whole app in one container (`deploy/Dockerfile`): its own database with
+  fresh sample data on every start, the clinic API, and the voice server. It has no open port,
+  so nothing on the laptop or the Wi-Fi can reach it directly.
+- **`tunnel`** is Cloudflare's free quick tunnel. It connects *out* to Cloudflare, which gives
+  it a public https address and passes visitors back down that connection. There's no account
+  and no router setup, and https comes free (browsers only allow the microphone on https).
+
+The same container can run on Hugging Face Spaces, which needs a PRO account for Docker
+Spaces: see `deploy/huggingface/publish.py`.
+
 ## Run the tests
 
 The database tests need the database running (`docker compose up -d`); otherwise they're skipped.
@@ -218,8 +261,10 @@ The database tests need the database running (`docker compose up -d`); otherwise
 - `voicebot/`: the voice bot, growing stage by stage
 - `clinic/`: the appointment system and its web API
 - `db/migrations/`: the database's tables and rules, one numbered change at a time
+- `knowledge/`: the clinic's documents, which the bot answers from (made up, like the patients)
 - `labs/`: experiments for each stage
 - `tests/`: automatic checks (run with pytest)
-- `docs/notes/`: what each stage taught me, with interview questions
 - `pyproject.toml`, `requirements.txt`: what the project is and exactly which libraries it needs
 - `Dockerfile`, `docker-compose.yml`: the whole system in containers
+- `deploy/`: the public demo: one container, its start script, `go_live.py`, and Hugging Face files
+- `assets/`: screenshots for this page

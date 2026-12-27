@@ -45,6 +45,14 @@ TOOL_SCHEMAS = [
           "Find free 30-minute appointment times for one doctor on one date. Anyone may use this.",
           doctor_id={"type": "integer", "description": "The doctor's id from the doctor list."},
           date={"type": "string", "description": "The date, as YYYY-MM-DD."}),
+    _tool("search_clinic_info",
+          "Search the clinic's own documents: fees and payment, insurance, appointment and cancellation rules, "
+          "preparing for tests and getting results, vaccinations, what to bring, the doctors' backgrounds and "
+          "languages, the address, getting here and parking, emergencies, privacy and medical records. Use it "
+          "for any question about the clinic that the doctor list and the appointment tools don't answer. "
+          "Anyone may use it.",
+          question={"type": "string",
+                    "description": "The caller's question, in English (translate it if they spoke Hindi)."}),
     _tool("verify_identity",
           "Check the caller's identity. Required before any of their appointments can be seen or changed. "
           "Only use it once the caller has told you their full name and date of birth.",
@@ -146,6 +154,20 @@ class ClinicTools:
         if "error" in body:
             return body
         return {"date": _spoken_date(body["day"]), "free_times": body["times"] or "none"}
+
+    def _tool_search_clinic_info(self, question: str) -> dict:
+        """RAG (Stage 13): the passages of the clinic's documents that answer the question, or "not found"."""
+        body = self._request("GET", "/knowledge/search", params={"q": question})
+        if "error" in body:
+            return body
+        if not body["answerable"]:
+            return {"found": False,
+                    "note": "The clinic's documents don't cover this. Say you don't have that information and "
+                            "suggest asking the front desk. Don't answer from general knowledge."}
+        return {"found": True,
+                "passages": [{"source": p["source"], "text": p["text"]} for p in body["passages"]],
+                "note": "Answer ONLY from these passages, in a sentence or two, and say briefly where it's from "
+                        "(for example \"our fees page says...\"). If they don't answer the exact question, say so."}
 
     def _tool_verify_identity(self, first_name: str, last_name: str, date_of_birth: str) -> dict:
         body = self._request("POST", "/calls/verify",

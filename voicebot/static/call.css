@@ -131,6 +131,16 @@ body::before {
 .stage[data-state="thinking"] .state-main { color: var(--violet); }
 .stage[data-state="speaking"] .state-main { color: var(--pink); }
 
+.access { margin-top: 12px; }
+.access[hidden] { display: none; }
+.access input {
+  width: 200px; padding: 9px 14px; border-radius: 999px; text-align: center;
+  background: rgba(255, 255, 255, .05); border: 1px solid var(--line); color: var(--ink);
+  font: 500 14px var(--sans); letter-spacing: .04em; outline: none; transition: border-color .2s, box-shadow .2s;
+}
+.access input:focus { border-color: rgba(34, 211, 238, .6); box-shadow: 0 0 0 3px rgba(34, 211, 238, .15); }
+.access input.wrong { border-color: rgba(251, 113, 133, .7); box-shadow: 0 0 0 3px rgba(251, 113, 133, .15); }
+
 .controls { position: relative; display: flex; align-items: center; justify-content: center; gap: 22px; margin: 16px 0 18px; width: 100%; }
 .round {
   display: grid; place-items: center; border: 0; border-radius: 50%; cursor: pointer; color: white;

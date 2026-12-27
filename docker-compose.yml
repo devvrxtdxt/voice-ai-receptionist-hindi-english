@@ -11,6 +11,10 @@
 #
 #   Wipe everything:  docker compose down -v      <- DELETES all appointments
 #
+# The public demo (Stage 14), with the "live" profile: a public https link to this laptop.
+#   Start (prints the link):  .venv\Scripts\python deploy\go_live.py
+#   Stop:                     docker compose stop demo tunnel
+#
 # The settings in ${...} come from the .env file in this folder.
 
 services:
@@ -88,6 +92,44 @@ services:
       timeout: 5s
       start_period: 60s              # loading the ears and the mouth takes a while
       retries: 5
+    restart: unless-stopped
+
+  # ---- The public demo (Stage 14): the whole app in one box, plus a tunnel to it ----
+
+  demo:
+    profiles: ["live"]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile   # database inside, fresh sample data every start
+    image: riverside-demo
+    env_file: .env                    # the Groq key
+    environment:
+      # The code callers must type (start.sh refuses to run without it). It's called
+      # DEMO_ACCESS_CODE in .env so that only this container gets it, not the laptop's own
+      # voice server. (The shell can set it too.)
+      ACCESS_CODE: ${DEMO_ACCESS_CODE:-}
+    # No "ports:" on purpose: nothing on this laptop or your Wi-Fi can reach the demo
+    # directly. Only the tunnel can, over Docker's private network between containers.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/health')"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 5
+    restart: unless-stopped
+
+  tunnel:
+    profiles: ["live"]
+    image: cloudflare/cloudflared:2026.12.2
+    # A free Cloudflare "quick tunnel". cloudflared calls OUT to Cloudflare, which gives it a
+    # random https://....trycloudflare.com address; visitors reach Cloudflare, and Cloudflare
+    # passes them down that connection to the demo. So: no account, no port opened on your
+    # router, and https for free (browsers only allow the microphone on https). The address
+    # changes every time the tunnel starts.
+    command: tunnel --no-autoupdate --url http://demo:7860
+    depends_on:
+      demo:
+        condition: service_healthy    # only open the door once the demo answers
     restart: unless-stopped
 
 volumes:

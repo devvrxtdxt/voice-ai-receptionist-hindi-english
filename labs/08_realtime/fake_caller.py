@@ -13,8 +13,11 @@ doesn't change anything).
 
 How to run (with the database, clinic API and voice server all running):
     .venv\Scripts\python labs\08_realtime\fake_caller.py
+Another server, such as the Stage 14 container (which needs its access code):
+    .venv\Scripts\python labs\08_realtime\fake_caller.py --url ws://127.0.0.1:7860/ws --code <the code>
 """
 
+import argparse
 import asyncio
 import json
 import sys
@@ -112,10 +115,16 @@ async def main() -> None:
     # The bot's replies can contain characters like a non-breaking hyphen, which Windows'
     # console can't print when the output goes through a pipe. UTF-8 can print anything.
     sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="Call the voice server with a computer voice.")
+    parser.add_argument("--url", default=URL, help=f"the server's WebSocket (default {URL})")
+    parser.add_argument("--code", default="", help="the access code, if the server needs one")
+    args = parser.parse_args()
     print("Preparing the caller's voice...")
     voiced = voice_lines(TextToSpeech())
-    print(f"Calling {URL}\n")
-    async with websockets.connect(URL, max_size=None) as ws:
+    print(f"Calling {args.url}\n")
+    async with websockets.connect(args.url, max_size=None) as ws:
+        # Like the call page: the first message is the hello with the access code.
+        await ws.send(json.dumps({"type": "hello", "code": args.code}))
         caller = FakeCaller(ws, voiced)
         tasks = [asyncio.create_task(caller.keep_sending()), asyncio.create_task(caller.keep_receiving())]
 

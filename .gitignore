@@ -20,3 +20,6 @@ labs/**/output/
 .vscode/
 .claude/
 .github/modernize/
+
+# My own study notes for each stage: kept on this laptop, not published
+docs/

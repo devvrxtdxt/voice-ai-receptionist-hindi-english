@@ -34,6 +34,7 @@ const ICONS = {
   cross: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18m-8 3 4 4m0-4-4 4"/>',
   move: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
   userPlus: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`;
 
@@ -49,6 +50,7 @@ const STAGES = [
 
 const TOOLS = {
   check_availability: { label: "Check free times", icon: "calendar" },
+  search_clinic_info: { label: "Search clinic documents", icon: "book" },
   verify_identity: { label: "Verify identity", icon: "shield" },
   register_new_patient: { label: "Register new patient", icon: "userPlus" },
   list_my_appointments: { label: "Look up appointments", icon: "list" },
@@ -64,6 +66,11 @@ let callEnded = false;
 const turns = [];         // timings of every finished turn, for the bar chart
 const doctorNames = new Map();
 let boardStates = new Map();  // "doctor slot-start" -> "free" / "booked" / "past", to spot changes
+// The public demo asks for an access code (the server's /health says whether). It's kept in
+// this browser after the first call, so it only has to be typed once.
+let needsCode = false;
+const CODE_KEY = "riverside-access-code";
+$("access-code").value = localStorage.getItem(CODE_KEY) ?? "";
 
 // ======================= Pipeline view =======================
 
@@ -142,6 +149,7 @@ function describeArgs(name, a) {
     case "verify_identity": return `${a.first_name ?? ""} ${a.last_name ?? ""}, date of birth hidden`;
     case "register_new_patient": return `${a.first_name ?? ""} ${a.last_name ?? ""} · date of birth hidden · phone ${a.phone ?? ""}`;
     case "check_availability": return `${doctor(a.doctor_id)} · ${a.date}`;
+    case "search_clinic_info": return `"${a.question ?? ""}"`;
     case "book_appointment": return `${doctor(a.doctor_id)} · ${when(a.start)}${a.reason ? ` · "${a.reason}"` : ""}`;
     case "cancel_appointment": return `appointment #${a.appointment_id}`;
     case "reschedule_appointment": return `appointment #${a.appointment_id} → ${when(a.new_start)}`;
@@ -159,6 +167,12 @@ function outcome(r) {
                       : { status: "fail", badge: "No match", detail: `${r.attempts_left} attempts left on this call` };
   }
   if (r.registered) return { status: "ok", badge: "Registered", detail: r.message };
+  if ("found" in r) {  // Stage 13: the clinic's documents (RAG)
+    const sources = (r.passages ?? []).map((p) => p.source);
+    return r.found
+      ? { status: "ok", badge: `${sources.length} source${sources.length === 1 ? "" : "s"}`, detail: sources.join(" · ") }
+      : { status: "wait", badge: "Not in our documents", detail: "So it says it doesn't know, instead of guessing" };
+  }
   if (r.booked) return { status: "ok", badge: "Booked", detail: `${r.doctor}, ${r.when}`, big: true };
   if (r.cancelled) return { status: "ok", badge: "Cancelled", detail: `${r.doctor}, ${r.when}`, big: true };
   if (r.rescheduled) return { status: "ok", badge: "Moved", detail: `Now ${r.doctor}, ${r.when}`, big: true };
@@ -282,6 +296,8 @@ async function pollLines() {
       (_, i) => `<i class="${i < health.active_calls ? "used" : ""}"></i>`).join("");
     $("lines-text").textContent = `${health.active_calls}/${health.max_calls} lines in use`;
     $("lines").classList.toggle("full", health.active_calls >= health.max_calls);
+    needsCode = health.needs_code;
+    $("access").hidden = !needsCode;
   } catch {
     $("lines-dots").innerHTML = "";
     $("lines-text").textContent = "Voice server offline";
@@ -361,6 +377,13 @@ function onEvent(e) {
     case "error":
       addNote(e.text, "error");
       if (/busy/i.test(e.text)) setPill("error", "Lines busy");
+      if (e.reason === "access_code") {
+        setPill("error", "Wrong access code");
+        localStorage.removeItem(CODE_KEY);
+        $("access-code").value = "";
+        $("access-code").classList.add("wrong");
+        $("access-code").focus();
+      }
       break;
   }
 }
@@ -382,6 +405,12 @@ function onAudio(data) {
 // ======================= Starting and ending a call =======================
 
 async function startCall() {
+  const code = $("access-code").value.trim();
+  if (needsCode && !code) {
+    addNote("This demo needs an access code. Type it in the box above the green button.", "error");
+    $("access-code").focus();
+    return;
+  }
   callEnded = false;
   call = { open: false, turn: {}, muted: false, turnCount: 0 };
   $("call").disabled = true;
@@ -410,9 +439,13 @@ async function startCall() {
   ws.binaryType = "arraybuffer";
   Object.assign(call, { ctx, stream, speaker, micAnalyser, botAnalyser, ws });
 
-  capture.port.onmessage = (e) => { if (ws.readyState === WebSocket.OPEN) ws.send(e.data); };
+  // Mic audio only flows once the call is open, so the "hello" below is always the first message.
+  capture.port.onmessage = (e) => { if (call?.open && ws.readyState === WebSocket.OPEN) ws.send(e.data); };
   ws.onmessage = (e) => (typeof e.data === "string" ? onEvent(JSON.parse(e.data)) : onAudio(e.data));
   ws.onopen = () => {
+    // The first message carries the access code (the laptop's server simply ignores it).
+    ws.send(JSON.stringify({ type: "hello", code }));
+    if (code) localStorage.setItem(CODE_KEY, code);
     clearLog();
     call.open = true;
     call.startedAt = performance.now();
@@ -453,6 +486,10 @@ $("call").addEventListener("click", () => {
     endCall();
   });
 });
+
+// Pressing Enter in the access-code box is the same as pressing the green button.
+$("access").addEventListener("submit", (e) => { e.preventDefault(); if (!call) $("call").click(); });
+$("access-code").addEventListener("input", () => $("access-code").classList.remove("wrong"));
 
 $("mute").addEventListener("click", () => {
   if (!call?.stream) return;

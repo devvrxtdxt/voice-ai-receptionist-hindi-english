@@ -15,9 +15,13 @@ Settings (environment variables):
     MAX_CALLS       how many calls at once before new callers hear "lines busy" (default 3)
     EARS            "cloud" (default): Whisper on Groq, for Hindi, English and Hinglish
                     "local": the laptop's English-only Whisper; audio never leaves the laptop
+    ACCESS_CODE     when set (the public demo), callers must type this code before calling, so
+                    strangers can't use up the Groq free quota. Unset on the laptop: no code.
 """
 
 import asyncio
+import hmac
+import json
 import os
 import time
 import uuid
@@ -25,7 +29,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
@@ -48,7 +52,11 @@ CLINIC_API = os.getenv("CLINIC_API_URL", DEFAULT_API)
 # the lines are busy, instead of making everyone wait. A bigger machine can raise it.
 MAX_CALLS = int(os.getenv("MAX_CALLS", "3"))
 EARS = os.getenv("EARS", "cloud")
+ACCESS_CODE = os.getenv("ACCESS_CODE", "").strip()
 BUSY = "All our lines are busy right now. Please try again in a few minutes."
+WRONG_CODE = "That access code isn't right. Ask the person who shared this demo for it."
+HELLO_TIMEOUT = 10      # seconds the page has to send its access code
+WRONG_CODE_DELAY = 1.0  # seconds before saying "wrong code", so guessing is slow
 STATIC = Path(__file__).parent / "static"
 
 
@@ -63,7 +71,7 @@ async def lifespan(app: FastAPI):
     app.state.mouths = {"en": await asyncio.to_thread(TextToSpeech),
                         "hi": await asyncio.to_thread(TextToSpeech, HINDI_VOICE)}
     app.state.active_calls = 0
-    logger.info(f"Ready for up to {MAX_CALLS} calls at once ({EARS} ears): open http://127.0.0.1:8001")
+    logger.info(f"Ready for up to {MAX_CALLS} calls at once ({EARS} ears" + (", access code on" if ACCESS_CODE else "") + ")")
     yield
 
 
@@ -93,8 +101,31 @@ async def schedule() -> JSONResponse:
 
 @app.get("/health")
 def health() -> dict:
-    """For monitoring (and Docker's health check): is it up, and how busy is it?"""
-    return {"status": "ok", "active_calls": app.state.active_calls, "max_calls": MAX_CALLS}
+    """
+    For monitoring (and Docker's health check): is it up, and how busy is it?
+    The call page also reads "needs_code" to know whether to show the access-code box.
+    """
+    return {"status": "ok", "active_calls": app.state.active_calls, "max_calls": MAX_CALLS,
+            "needs_code": bool(ACCESS_CODE)}
+
+
+async def has_access_code(websocket: WebSocket) -> bool:
+    """
+    The public demo's lock. The call page's FIRST message must be {"type": "hello", "code": "..."}.
+    The code travels inside the (encrypted, wss://) WebSocket rather than in the address, so it
+    never ends up in server or proxy logs.
+    """
+    try:
+        message = await asyncio.wait_for(websocket.receive(), timeout=HELLO_TIMEOUT)
+        code = str(json.loads(message.get("text") or "{}").get("code", ""))
+    except (TimeoutError, ValueError, AttributeError):
+        code = ""  # no hello in time, not JSON, or not a JSON object
+    # compare_digest takes the same time however many characters match, so how long the
+    # answer takes gives away nothing about the real code.
+    if hmac.compare_digest(code.encode(), ACCESS_CODE.encode()):
+        return True
+    await asyncio.sleep(WRONG_CODE_DELAY)  # one guess per second per connection
+    return False
 
 
 @app.websocket("/ws")
@@ -102,6 +133,15 @@ async def call(websocket: WebSocket) -> None:
     """One phone call: one WebSocket, one brain, one call session with the clinic."""
     await websocket.accept()
     call_id = uuid.uuid4().hex[:6]  # a short name for this call in the logs
+
+    if ACCESS_CODE and not await has_access_code(websocket):
+        logger.warning(f"Call {call_id} refused: wrong or missing access code")
+        try:
+            await websocket.send_json({"type": "error", "text": WRONG_CODE, "reason": "access_code"})
+            await websocket.close(code=1008)  # 1008 = "policy violation"
+        except (RuntimeError, WebSocketDisconnect):
+            pass  # they had already gone
+        return
 
     # Admission control: say "busy" to one caller rather than make every caller wait.
     # No lock is needed: asyncio only switches between calls at an "await", and there's

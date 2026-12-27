@@ -34,6 +34,11 @@
       <div class="state-main" id="state-main">Ready when you are</div>
       <div class="state-sub" id="state-sub">Press the green button and start talking</div>
     </div>
+    <!-- Only on the public demo (the server says so): the code that unlocks calls. -->
+    <form class="access" id="access" hidden>
+      <input id="access-code" type="password" autocomplete="off" spellcheck="false"
+             placeholder="Access code" aria-label="Access code">
+    </form>
     <div class="controls">
       <button id="mute" class="round ghost" aria-label="Mute microphone" title="Mute" disabled>
         <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/><path class="slash" d="M3 3l18 18"/></svg>
@@ -59,6 +64,7 @@
         <p>"Can I see Dr. Wong next Wednesday morning?"</p>
         <p>"Actually, move it to the afternoon."</p>
         <p>"I'm new here. Can you register me and book a check-up?"</p>
+        <p>"Do I need to fast before a cholesterol test?" <span class="hint">(answered from the clinic's documents)</span></p>
         <p lang="hi">"नमस्ते, मुझे सोमवार को डॉक्टर मेहता से मिलना है।"</p>
         <p>"Mujhe Friday ko Dr. Wong ka appointment chahiye." <span class="hint">(Hinglish works too)</span></p>
         <div class="welcome-foot">

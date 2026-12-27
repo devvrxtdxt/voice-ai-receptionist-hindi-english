@@ -6,6 +6,7 @@ at the start of every test run. Your real clinic data is never touched.
 If the database isn't running, those tests are skipped with a message.
 """
 
+import os
 from datetime import date, datetime, time, timedelta
 
 import psycopg
@@ -14,6 +15,10 @@ import pytest
 from clinic.db import clinic_timezone, connect, recreate_database
 
 TEST_DB = "clinic_test"
+
+# The API normally loads the clinic's knowledge base (an AI model) in the background when it
+# starts. Tests start the API many times and use a small fake instead (test_knowledge.py).
+os.environ.setdefault("KNOWLEDGE_WARMUP", "0")
 
 
 @pytest.fixture(scope="session")

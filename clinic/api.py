@@ -9,7 +9,8 @@ Run it (from the My-Project folder, with the database running):
 Then open http://127.0.0.1:8000/docs in a browser to try every endpoint.
 
 Two kinds of endpoints:
-- Public: doctors and free times. No patient data, so no identity needed.
+- Public: doctors, free times, the schedule board and the clinic's documents
+  (/knowledge/search). No patient data, so no identity needed.
 - Patient ("/me/..."): only for the patient THIS call has proved it is.
   1. POST /calls             -> get a call token
   2. POST /calls/verify      -> prove who you are (full name + date of birth)
@@ -22,6 +23,7 @@ Two kinds of endpoints:
 
 import asyncio
 import os
+import threading
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 
@@ -33,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from clinic import booking, identity
 from clinic.db import clinic_timezone, database_url
+from clinic.knowledge import KnowledgeBase, clinic_knowledge
 from clinic.scheduling import clock, spoken_when
 
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -86,6 +89,19 @@ class ScheduleOut(BaseModel):
     doctors: list[BoardDoctorOut]
 
 
+class PassageOut(BaseModel):
+    source: str        # "Fees and payment > Consultation fees"
+    text: str
+    similarity: float  # how close in meaning to the question (cosine, up to 1)
+
+
+class KnowledgeOut(BaseModel):
+    answerable: bool   # False: the documents don't cover it (the relevance gate)
+    passages: list[PassageOut]
+    best_similarity: float
+    took_ms: float
+
+
 class CallOut(BaseModel):
     call_token: str
 
@@ -133,8 +149,12 @@ def appointment_out(a: booking.Appointment) -> AppointmentOut:
 
 # ---- The app ------------------------------------------------------------------
 
-def create_app(dbname: str | None = None, pool_size: int = POOL_SIZE) -> FastAPI:
-    """Build the app. Tests pass a different database name, so real data is never touched."""
+def create_app(dbname: str | None = None, pool_size: int = POOL_SIZE,
+               knowledge: KnowledgeBase | None = None) -> FastAPI:
+    """
+    Build the app. Tests pass a different database name, so real data is never touched,
+    and can pass a small knowledge base instead of loading the clinic's.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -143,6 +163,9 @@ def create_app(dbname: str | None = None, pool_size: int = POOL_SIZE) -> FastAPI
                                         min_size=1, max_size=pool_size, open=True)
         # The doorman: only pool_size requests may use the database at once (see get_conn).
         app.state.db_slots = asyncio.Semaphore(pool_size)
+        if knowledge is None and os.getenv("KNOWLEDGE_WARMUP", "1") == "1":
+            # Load the knowledge base in the background now, so the first question doesn't wait for it.
+            threading.Thread(target=clinic_knowledge, daemon=True).start()
         yield
         app.state.pool.close()
 
@@ -241,6 +264,17 @@ def create_app(dbname: str | None = None, pool_size: int = POOL_SIZE) -> FastAPI
             ])
             for d, doctor_days in board.items()
         ])
+
+    @app.get("/knowledge/search")
+    def knowledge_search(q: str = Query(min_length=2, max_length=300),
+                         top_k: int = Query(default=3, ge=1, le=5)) -> KnowledgeOut:
+        """Search the clinic's documents (Stage 13, RAG). Public: they contain no patient data."""
+        result = (knowledge or clinic_knowledge()).search(q, top_k)
+        return KnowledgeOut(
+            answerable=result.answerable, best_similarity=round(result.best_similarity, 3),
+            took_ms=round(result.seconds * 1000, 1),
+            passages=[PassageOut(source=p.chunk.source, text=p.chunk.text, similarity=round(p.similarity, 3))
+                      for p in result.passages])
 
     # ---- Calls and identity ----
 
